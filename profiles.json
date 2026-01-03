@@ -1,0 +1,19 @@
+{
+  "web": {
+    "format": "webp",
+    "resize": [1280, 720],
+    "strip_metadata": true,
+    "quality": 85
+  },
+  "thumbnail": {
+    "format": "jpg",
+    "resize": [400, 400],
+    "strip_metadata": true,
+    "quality": 80
+  },
+  "print": {
+    "format": "tiff",
+    "strip_metadata": false,
+    "quality": 100
+  }
+}

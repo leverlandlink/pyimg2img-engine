@@ -1,0 +1,7 @@
+{
+  "format": "webp",
+  "resize": [1024, 768],
+  "strip_metadata": true,
+  "watermark_image": "watermark.png",
+  "quality": 90
+}
