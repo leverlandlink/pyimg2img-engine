@@ -16,6 +16,15 @@ from processor import (
     SUPPORTED_EXT
 )
 
+try:
+    from bg_removal import (
+        remove_background,
+        get_available_models
+    )
+    HAS_BG_REMOVAL = True
+except ImportError:
+    HAS_BG_REMOVAL = False
+
 # Custom logging handler to display messages in console
 class TextWidgetHandler(logging.Handler):
     def __init__(self, text_widget):
@@ -347,7 +356,12 @@ class ImageTool(TkinterDnD.Tk):
         # Actions
         ttk.Button(left, text="Run Batch", command=self.run_batch).pack(fill="x", pady=10)
         ttk.Button(left, text="Undo Last Run", command=self.undo_last).pack(fill="x", pady=2)
-        ttk.Button(left, text="Reset Session", command=self.reset_session).pack(fill="x")
+        ttk.Button(left, text="Reset Session", command=self.reset_session).pack(fill="x", pady=(0, 10))
+        
+        # Background Removal
+        if HAS_BG_REMOVAL:
+            ttk.Button(left, text="Background Removal", command=self.open_bg_removal_window).pack(fill="x", pady=2)
+
 
         # Progress
         self.progress = ttk.Progressbar(left, mode="determinate")
@@ -909,6 +923,176 @@ class ImageTool(TkinterDnD.Tk):
                 messagebox.showwarning("File Not Found", "LICENSES_DEPENDENCIES.md not found in project root")
 
         ttk.Button(btn_frame, text="Open Full License Document", command=open_licenses_file).pack(side="left", padx=2)
+        ttk.Button(btn_frame, text="Close", command=win.destroy).pack(side="left", padx=2)
+
+    # ---------- Background Removal Window ---------- #
+
+    def open_bg_removal_window(self):
+        """Open a dedicated window for background removal"""
+        win = tk.Toplevel(self)
+        win.title("Background Removal")
+        win.geometry("800x700")
+        win.minsize(600, 500)
+
+        # State variables
+        current_image_path = [None]
+        current_preview = [None]
+        
+        # Create main container frame
+        main_container = ttk.Frame(win)
+        main_container.pack(fill="both", expand=True)
+        
+        # Create canvas with scrollbar
+        canvas = tk.Canvas(main_container, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(main_container, orient="vertical", command=canvas.yview)
+        scrollable_frame = ttk.Frame(canvas)
+
+        scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        # Mousewheel scrolling
+        def _on_mousewheel(event):
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        
+        # Frame for image selection
+        select_frame = ttk.LabelFrame(scrollable_frame, text="Select Image")
+        select_frame.pack(fill="x", padx=10, pady=10)
+        
+        image_label = ttk.Label(select_frame, text="No image selected", foreground="gray")
+        image_label.pack(pady=10)
+        
+        def select_image():
+            path = filedialog.askopenfilename(
+                filetypes=[("All Images", f"*{' *'.join(SUPPORTED_EXT)}"), ("All Files", "*.*")],
+                title="Select image for background removal"
+            )
+            if path:
+                current_image_path[0] = path
+                image_label.config(text=os.path.basename(path), foreground="black")
+                update_preview()
+        
+        ttk.Button(select_frame, text="Select Image...", command=select_image).pack(pady=5)
+        
+        # Frame for model selection
+        model_frame = ttk.LabelFrame(scrollable_frame, text="Model Selection")
+        model_frame.pack(fill="x", padx=10, pady=10)
+        
+        ttk.Label(model_frame, text="Model:").pack(side="left", padx=5)
+        model_var = tk.StringVar(value=get_available_models()[0] if get_available_models() else "u2net")
+        model_dropdown = ttk.Combobox(model_frame, textvariable=model_var, values=get_available_models(), state="readonly", width=30)
+        model_dropdown.pack(side="left", padx=5, fill="x", expand=True)
+        
+        ttk.Label(model_frame, text="Models: Download on first use, cached locally", font=("small", 8), foreground="gray").pack(anchor="w", padx=5, pady=(5, 0))
+        
+        # Frame for preview
+        preview_frame = ttk.LabelFrame(scrollable_frame, text="Preview")
+        preview_frame.pack(fill="both", expand=True, padx=10, pady=10)
+        
+        preview_label = ttk.Label(preview_frame, text="Preview will appear here", background="gray", foreground="white")
+        preview_label.pack(fill="both", expand=True, padx=5, pady=5)
+        
+        def update_preview():
+            """Update preview of the selected image"""
+            if not current_image_path[0]:
+                preview_label.config(text="No image selected")
+                return
+            
+            try:
+                img = Image.open(current_image_path[0])
+                # Scale image to fit preview
+                max_size = 300
+                img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+                
+                photo = ImageTk.PhotoImage(img)
+                current_preview[0] = photo
+                preview_label.config(image=photo, text="")
+            except Exception as e:
+                preview_label.config(text=f"Error loading preview: {str(e)}", foreground="red")
+                logging.error(f"Preview error: {e}")
+        
+        # Status frame
+        status_frame = ttk.LabelFrame(scrollable_frame, text="Status")
+        status_frame.pack(fill="x", padx=10, pady=10)
+        
+        status_label = ttk.Label(status_frame, text="Ready", relief=tk.SUNKEN, padding=(5, 2))
+        status_label.pack(fill="x")
+        
+        # Progress bar
+        progress = ttk.Progressbar(status_frame, mode="indeterminate")
+        progress.pack(fill="x", pady=(5, 10))
+        
+        # Buttons frame (stays at bottom)
+        btn_frame = ttk.Frame(win)
+        btn_frame.pack(fill="x", padx=10, pady=10)
+        
+        def process_background_removal():
+            """Process the selected image for background removal"""
+            if not current_image_path[0]:
+                messagebox.showwarning("No Image", "Please select an image first")
+                return
+            
+            # Ask for output location
+            output_path = filedialog.asksaveasfilename(
+                defaultextension=".png",
+                filetypes=[("PNG Image", "*.png"), ("All Files", "*.*")],
+                initialfile=os.path.splitext(os.path.basename(current_image_path[0]))[0] + "_no_bg.png"
+            )
+            
+            if not output_path:
+                return
+            
+            # Disable buttons during processing
+            process_btn.config(state="disabled")
+            select_image_btn.config(state="disabled")
+            model_dropdown.config(state="disabled")
+            
+            status_label.config(text="Processing...")
+            progress.start()
+            
+            def process_thread():
+                try:
+                    def progress_callback(msg):
+                        self.after(0, lambda: status_label.config(text=msg))
+                    
+                    remove_background(
+                        current_image_path[0],
+                        output_path,
+                        model_var.get(),
+                        progress_callback
+                    )
+                    
+                    self.after(0, lambda: messagebox.showinfo("Success", f"Background removed!\nSaved to:\n{output_path}"))
+                    self.after(0, lambda: status_label.config(text="Complete!"))
+                    
+                except Exception as e:
+                    self.after(0, lambda: messagebox.showerror("Error", f"Failed to remove background:\n{str(e)}"))
+                    self.after(0, lambda: status_label.config(text="Error"))
+                    logging.error(f"Background removal error: {e}")
+                
+                finally:
+                    progress.stop()
+                    self.after(0, lambda: process_btn.config(state="normal"))
+                    self.after(0, lambda: select_image_btn.config(state="normal"))
+                    self.after(0, lambda: model_dropdown.config(state="readonly"))
+            
+            thread = threading.Thread(target=process_thread, daemon=True)
+            thread.start()
+        
+        select_image_btn = ttk.Button(btn_frame, text="Select Image...", command=select_image)
+        select_image_btn.pack(side="left", padx=2)
+        
+        process_btn = ttk.Button(btn_frame, text="Remove Background & Save", command=process_background_removal)
+        process_btn.pack(side="left", padx=2)
+        
         ttk.Button(btn_frame, text="Close", command=win.destroy).pack(side="left", padx=2)
 
 

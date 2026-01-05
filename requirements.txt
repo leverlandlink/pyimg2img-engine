@@ -3,3 +3,5 @@ tkinterdnd2>=0.4.3
 pillow-heif>=0.13.0
 requests>=2.31.0
 ttkbootstrap>=1.1.0
+rembg>=3.0.0
+gradio>=4.0.0
